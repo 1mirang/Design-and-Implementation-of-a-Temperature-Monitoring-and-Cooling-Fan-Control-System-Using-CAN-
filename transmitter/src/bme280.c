@@ -7,34 +7,25 @@
 /*
  * bme280.c -- doc nhiet do BME280 qua LPI2C0 (chi nhiet do)
  *
- *  I2C: LPI2C0 (PTA2 = SCL, PTA3 = SDA), 100 kHz, slave 0x76
- *       (0x76 = SDO keo xuong, dung voi cau hinh lpi2c0_MasterConfig0)
  *
- *  Thu tu doc theo datasheet BME280:
- *    1. doc chip id 0xD0 (phai = 0x60)
- *    2. reset 0xE0 = 0xB6, cho im_update xong
- *    3. doc calibration T1/T2/T3 tai 0x88..0x8D (6 byte, little endian)
- *    4. cau hinh: ctrl_hum, config (phai truoc khi ra khoi sleep),
- *       roi ctrl_meas = osrs_t x2 + normal mode
- *    5. doc 0xFA..0xFC -> 20 bit -> boi suat theo cong thuc datasheet
  */
 #include <stdbool.h>
 #include "bme280.h"
-#include "sdk_project_config.h"     /* INST_LPI2C0 + lpi2c0_MasterConfig0 */
+#include "sdk_project_config.h"
 #include "lpi2c_driver.h"
 #include "osif.h"
 
 #define BME280_ADDR              (0x76u)
 #define BME280_CHIP_ID           (0x60u)
 
-#define BME280_REG_CALIB_T1      (0x88u)   /* T1(2) T2(2) T3(2)          */
+#define BME280_REG_CALIB_T1      (0x88u)
 #define BME280_REG_ID            (0xD0u)
 #define BME280_REG_RESET         (0xE0u)
 #define BME280_REG_CTRL_HUM      (0xF2u)
 #define BME280_REG_STATUS        (0xF3u)
 #define BME280_REG_CTRL_MEAS     (0xF4u)
 #define BME280_REG_CONFIG        (0xF5u)
-#define BME280_REG_TEMP_MSB      (0xFAu)   /* 0xFA 0xFB 0xFC             */
+#define BME280_REG_TEMP_MSB      (0xFAu)
 
 #define BME280_RESET_CMD         (0xB6u)
 #define BME280_TIMEOUT_MS        (20u)
@@ -46,6 +37,7 @@ static lpi2c_master_state_t Bme280_I2cState;
 static uint16 Bme280_dig_T1;
 static int32_t Bme280_dig_T2;
 static int32_t Bme280_dig_T3;
+static bool Bme280_IsInitialized = false;
 
 /* ------------------------------------------------------------------------ */
 static Std_ReturnType BME280_WriteReg(uint8 reg, uint8 val)
@@ -66,6 +58,10 @@ static Std_ReturnType BME280_WriteReg(uint8 reg, uint8 val)
 /* doc n byte tu reg: gui dia chi thanh ghi (khong stop) -> repeated start -> doc */
 static Std_ReturnType BME280_ReadRegs(uint8 reg, uint8 *buf, uint32 len)
 {
+	if ((buf == NULL) || (len == 0u))
+	    {
+	        return E_NOT_OK;
+	    }
     if (LPI2C_DRV_MasterSendDataBlocking(INST_LPI2C0, &reg, 1u, false,
                                          BME280_TIMEOUT_MS) != STATUS_SUCCESS)
     {
@@ -86,7 +82,7 @@ Std_ReturnType BME280_Init(void)
     uint8 cal[6];
     uint8 status;
     uint8 wait;
-
+    Bme280_IsInitialized = false;
     if (LPI2C_DRV_MasterInit(INST_LPI2C0, &lpi2c0_MasterConfig0,
                              &Bme280_I2cState) != STATUS_SUCCESS)
     {
@@ -102,7 +98,7 @@ Std_ReturnType BME280_Init(void)
     }
     if (id != BME280_CHIP_ID)
     {
-        return E_NOT_OK;                 /* khong phai BME280 (0x60)       */
+        return E_NOT_OK;
     }
 
     /* --- 2. reset -------------------------------------------------------- */
@@ -155,7 +151,8 @@ Std_ReturnType BME280_Init(void)
         return E_NOT_OK;
     }
 
-    OSIF_TimeDelay(12u);      /* do lan dau: 2 x oversampling ~ 9.3 ms     */
+    OSIF_TimeDelay(12u);
+    Bme280_IsInitialized = true;
     return E_OK;
 }
 
@@ -168,7 +165,7 @@ Std_ReturnType BME280_ReadTemperature(int32_t *temp01)
     int32_t var2;
     int32_t tFine;
 
-    if (temp01 == NULL)
+    if ((temp01 == NULL) || (Bme280_IsInitialized == false))
     {
         return E_NOT_OK;
     }
@@ -177,10 +174,7 @@ Std_ReturnType BME280_ReadTemperature(int32_t *temp01)
     {
         return E_NOT_OK;
     }
-    if ((raw[0] & 0x80u) != 0u)
-    {
-        return E_NOT_OK;                 /* bit7 = 1: du lieu khong co     */
-    }
+
 
     /* 20 bit, big endian: [20:12] [11:4] [3:0] */
     adc_T = ((int32_t)raw[0] << 12) | ((int32_t)raw[1] << 4) | ((int32_t)raw[2] >> 4);

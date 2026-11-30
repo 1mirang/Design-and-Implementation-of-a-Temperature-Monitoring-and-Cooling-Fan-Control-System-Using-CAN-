@@ -4,7 +4,7 @@
  *  Pin da cau hinh trong board/pin_mux.c:
  *    PTA12 = L9110 INA   (output)
  *    PTA13 = L9110 INB   (output)
- *    PTC12 = SW2         (input, keo xuong -> nhan)
+ *    PTC12 = SW2         (input)
  *
  *  Bang chan L9110:
  *    INA  INB   ket qua

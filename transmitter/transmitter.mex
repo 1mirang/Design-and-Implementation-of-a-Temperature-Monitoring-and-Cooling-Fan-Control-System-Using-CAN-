@@ -34,23 +34,41 @@
                </options>
                <dependencies/>
                <pins>
-                  <pin peripheral="CAN0" signal="rxd, rxd" pin_num="9" pin_signal="PTE4"/>
-                  <pin peripheral="CAN0" signal="txd, txd" pin_num="8" pin_signal="PTE5"/>
-                  <pin peripheral="LPI2C0" signal="scl, scl" pin_num="72" pin_signal="PTA3"/>
-                  <pin peripheral="LPI2C0" signal="sda, sda" pin_num="73" pin_signal="PTA2"/>
+                  <pin peripheral="CAN0" signal="rxd, rxd" pin_num="9" pin_signal="PTE4">
+                     <pin_features>
+                        <pin_feature name="PS" value="no_init"/>
+                     </pin_features>
+                  </pin>
+                  <pin peripheral="CAN0" signal="txd, txd" pin_num="8" pin_signal="PTE5">
+                     <pin_features>
+                        <pin_feature name="PS" value="no_init"/>
+                     </pin_features>
+                  </pin>
+                  <pin peripheral="LPI2C0" signal="scl, scl" pin_num="72" pin_signal="PTA3">
+                     <pin_features>
+                        <pin_feature name="PS" value="no_init"/>
+                     </pin_features>
+                  </pin>
+                  <pin peripheral="LPI2C0" signal="sda, sda" pin_num="73" pin_signal="PTA2">
+                     <pin_features>
+                        <pin_feature name="PS" value="no_init"/>
+                     </pin_features>
+                  </pin>
                   <pin peripheral="PORTC" signal="port, 12" pin_num="50" pin_signal="PTC12">
                      <pin_features>
-                        <pin_feature name="direction" value="OUTPUT"/>
+                        <pin_feature name="direction" value="INPUT"/>
                      </pin_features>
                   </pin>
                   <pin peripheral="PORTA" signal="port, 12" pin_num="90" pin_signal="PTA12">
                      <pin_features>
                         <pin_feature name="direction" value="OUTPUT"/>
+                        <pin_feature name="PS" value="no_init"/>
                      </pin_features>
                   </pin>
                   <pin peripheral="PORTA" signal="port, 13" pin_num="89" pin_signal="PTA13">
                      <pin_features>
                         <pin_feature name="direction" value="OUTPUT"/>
+                        <pin_feature name="PS" value="no_init"/>
                      </pin_features>
                   </pin>
                </pins>

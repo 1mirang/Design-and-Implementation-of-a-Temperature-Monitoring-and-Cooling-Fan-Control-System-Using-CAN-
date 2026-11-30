@@ -7,12 +7,10 @@
 /*
  * fan.c -- dieu khien quat L9110 + nut SW2
  *
- *  PTA12 -> L9110 INA   PTA13 -> L9110 INB   (output, ca hai = 0 luc reset)
- *  PTC12 -> SW2                                  (input, keo xuong = nhan)
+ *  PTA12 -> L9110 INA   PTA13 -> L9110 INB
+ *  PTC12 -> SW2
  *
- *  PTC12 trong board/pin_mux.c phai la GPIO_INPUT + keo noi bo len:
- *  mac dinh S32DS sinh ra no la GPIO_OUTPUT -> doc PDIR se luon = 0
- *  (nhan luon duoc xem la "dang nhan"), nen phai sua.
+ *
  */
 #include "fan.h"
 #include "StandardTypes.h"
@@ -22,7 +20,7 @@
 
 #define FAN_INA_MASK          (1u << 12)   /* PTA12 -> L9110 INA          */
 #define FAN_INB_MASK          (1u << 13)   /* PTA13 -> L9110 INB          */
-#define FAN_SW_MASK           (1u << 12)   /* PTC12 -> SW2 (active low)   */
+#define FAN_SW_MASK           (1u << 12)   /* PTC12 -> SW2    */
 
 /* --- nguong nhiet do (0.01 do C), co hysteresis 2 C -------------------- */
 #define FAN_ON_TEMP01         (3000)       /* bat quat tai 30.00 C         */
@@ -35,8 +33,8 @@ static uint8  Fan_Mode       = FAN_MODE_AUTO;
 static uint8  Fan_State      = FAN_OFF;
 
 /* --- trang thai nut nhan ------------------------------------------------ */
-static uint8  Fan_SwRawLast  = 1u;         /* 1 = khong nhan (nguon mo)    */
-static uint8  Fan_SwStable   = 1u;
+static uint8  Fan_SwRawLast  = 0u;         /* 0 = khong nhan     */
+static uint8  Fan_SwStable   = 0u;
 static uint32 Fan_SwChanged  = 0u;         /* luc raw doi                 */
 static uint32 Fan_PressAt    = 0u;         /* luc bat dau nhan            */
 static uint8  Fan_Pressed    = 0u;
@@ -62,8 +60,8 @@ void FAN_Init(void)
 {
     Fan_Mode       = FAN_MODE_AUTO;
     Fan_State      = FAN_OFF;
-    Fan_SwRawLast  = 1u;
-    Fan_SwStable   = 1u;
+    Fan_SwRawLast  = 0u;
+    Fan_SwStable   = 0u;
     Fan_SwChanged  = 0u;
     Fan_PressAt    = 0u;
     Fan_Pressed    = 0u;
@@ -77,7 +75,7 @@ void FAN_Init(void)
 void FAN_Task(int32_t temp01)
 {
     uint32 now = OSIF_GetMilliseconds();
-    uint8  raw;                             /* 1 = khong nhan              */
+    uint8  raw;
     uint8  want;
 
     /* --- 1. doc va debounce -------------------------------------------- */
@@ -94,7 +92,7 @@ void FAN_Task(int32_t temp01)
         {
             Fan_SwStable = raw;
 
-            if (raw == 0u)                  /* --- nhan xuong ------------ */
+            if (raw == 1u)                  /* --- nhan xuong ------------ */
             {
                 Fan_Pressed = 1u;
                 Fan_PressAt = now;
