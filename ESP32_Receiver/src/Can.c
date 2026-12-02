@@ -397,3 +397,135 @@ const Can_ConfigType Can_ConfigSet = {
     .TxQueueLen    = 5u,
     .RxQueueLen    = 16u
 };
+
+
+
+
+
+/* =========================================================================
+ * PHẦN CỦA TRUNG: CAN RX & GIÁM SÁT LỖI (AUTOSAR CP R4.4.0)
+ * ========================================================================= */
+
+/* [SWS_Can_00226], [SWS_Can_00108], [SWS_Can_00279], [SWS_Can_00423], [SWS_Can_00395], [SWS_Can_00236] */
+void Can_MainFunction_Read(void) {
+    if (Can_CurrentState != CAN_CS_STARTED) {
+        return;
+    }
+
+    /* [SWS_Can_00395]: Kiểm tra tràn/mất gói trong RX FIFO */
+    twai_status_info_t status_info;
+    if (twai_get_status_info(&status_info) == ESP_OK) {
+        if (status_info.rx_missed_count > Can_LastRxMissed) {
+            Can_LastRxMissed = status_info.rx_missed_count;
+            Det_ReportRuntimeError(CAN_MODULE_ID, 0U, CAN_SID_MAIN_FUNCTION_READ, CAN_E_DATALOST);
+        }
+    }
+
+    twai_message_t rx_msg;
+    while (twai_receive(&rx_msg, 0) == ESP_OK) {
+        /* [SWS_Can_00236]: Bỏ qua Remote Transmission Request (RTR) */
+        if (rx_msg.rtr != 0U) {
+            continue;
+        }
+
+        Can_HwType  mailbox;
+        PduInfoType pdu_info;
+
+        /* [SWS_Can_00423]: Gán bit 31 = 1 nếu là Extended CAN ID */
+        mailbox.CanId        = (rx_msg.extd != 0U) ? (rx_msg.identifier | 0x80000000UL) : rx_msg.identifier;
+        mailbox.Hoh          = 0U;
+        mailbox.ControllerId = Can_ActiveCtrlId;
+
+        pdu_info.SduDataPtr  = rx_msg.data;
+        pdu_info.MetaDataPtr = NULL;
+        pdu_info.SduLength   = rx_msg.data_length_code;
+
+        /* [SWS_Can_00279]: Chuyển PDU lên tầng CanIf */
+        CanIf_RxIndication(&mailbox, &pdu_info);
+    }
+}
+
+/* [SWS_Can_00227], [SWS_Can_00109], [SWS_Can_00020], [SWS_Can_00272], [SWS_Can_00274] */
+void Can_MainFunction_BusOff(void) {
+    if (Can_CurrentState == CAN_CS_UNINIT) {
+        return;
+    }
+
+    twai_status_info_t status_info;
+    if (twai_get_status_info(&status_info) == ESP_OK) {
+        if (status_info.state == TWAI_STATE_BUS_OFF) {
+            if (Can_CurrentState != CAN_CS_STOPPED) {
+                /* [SWS_Can_00272]: Chuyển sang STOPPED và báo lên CanIf */
+                Can_CurrentState = CAN_CS_STOPPED;
+                Can_ModePending  = false;
+                CanIf_ControllerBusOff(Can_ActiveCtrlId);
+            }
+        }
+    }
+}
+
+/* [SWS_Can_91004] .. [SWS_Can_91008] */
+Std_ReturnType Can_GetControllerErrorState(uint8_t ControllerId, Can_ErrorStateType* ErrorStatePtr) {
+    if (Can_CurrentState == CAN_CS_UNINIT) {
+#if CAN_DEV_ERROR_DETECT
+        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_ERROR_STATE, CAN_E_UNINIT);
+#endif
+        return E_NOT_OK;
+    }
+    if (ControllerId != Can_ActiveCtrlId) {
+#if CAN_DEV_ERROR_DETECT
+        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_ERROR_STATE, CAN_E_PARAM_CONTROLLER);
+#endif
+        return E_NOT_OK;
+    }
+    if (ErrorStatePtr == NULL) {
+#if CAN_DEV_ERROR_DETECT
+        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_ERROR_STATE, CAN_E_PARAM_POINTER);
+#endif
+        return E_NOT_OK;
+    }
+
+    twai_status_info_t status_info;
+    if (twai_get_status_info(&status_info) != ESP_OK) {
+        return E_NOT_OK;
+    }
+
+    if (status_info.state == TWAI_STATE_BUS_OFF) {
+        *ErrorStatePtr = CAN_ERRORSTATE_BUSOFF;
+    } else if ((status_info.tx_error_counter >= 128U) || (status_info.rx_error_counter >= 128U)) {
+        *ErrorStatePtr = CAN_ERRORSTATE_PASSIVE;
+    } else {
+        *ErrorStatePtr = CAN_ERRORSTATE_ACTIVE;
+    }
+    return E_OK;
+}
+
+/* [SWS_Can_00511] .. [SWS_Can_00515] */
+Std_ReturnType Can_GetControllerRxErrorCounter(uint8_t ControllerId, uint8_t* RxErrorCounterPtr) {
+    if (Can_CurrentState == CAN_CS_UNINIT) {
+#if CAN_DEV_ERROR_DETECT
+        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_RX_ERR_COUNTER, CAN_E_UNINIT);
+#endif
+        return E_NOT_OK;
+    }
+    if (ControllerId != Can_ActiveCtrlId) {
+#if CAN_DEV_ERROR_DETECT
+        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_RX_ERR_COUNTER, CAN_E_PARAM_CONTROLLER);
+#endif
+        return E_NOT_OK;
+    }
+    if (RxErrorCounterPtr == NULL) {
+#if CAN_DEV_ERROR_DETECT
+        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_RX_ERR_COUNTER, CAN_E_PARAM_POINTER);
+#endif
+        return E_NOT_OK;
+    }
+
+    twai_status_info_t status_info;
+    if (twai_get_status_info(&status_info) != ESP_OK) {
+        return E_NOT_OK;
+    }
+
+    *RxErrorCounterPtr = (uint8_t)(status_info.rx_error_counter & 0xFFU);
+    return E_OK;
+}
