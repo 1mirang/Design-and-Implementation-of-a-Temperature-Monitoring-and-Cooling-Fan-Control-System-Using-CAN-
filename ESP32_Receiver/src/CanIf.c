@@ -228,6 +228,31 @@ void CanIf_RxIndication(const Can_HwType* Mailbox, const PduInfoType* PduInfoPtr
 #endif
         return;
     }
+    if ((Mailbox->CanId & 0x20000000UL) != 0u)
+{
+ #if CANIF_DEV_ERROR_DETECT
+    Det_ReportError(CANIF_MODULE_ID,
+                    0u,
+                    CANIF_SID_RX_INDICATION,
+                    CANIF_E_PARAM_CANID);
+    #endif
+    return;
+}
+     if (Mailbox->ControllerId >= CanIf_ActiveCfg->ControllerCnt)
+    {
+#if (CANIF_DEV_ERROR_DETECT == STD_ON)
+        (void)Det_ReportError(CANIF_MODULE_ID, 0U,
+                              CANIF_SID_RX_INDICATION,
+                              CANIF_E_PARAM_CONTROLLERID);
+#endif
+        return;
+    }
+
+    /* [SWS_CANIF_00877]: Ignore received PDU when channel is OFFLINE */
+    if (CanIf_PduMode[Mailbox->ControllerId] == CANIF_OFFLINE)
+    {
+        return;
+    }
     if (Mailbox->Hoh != 0U) {
 #if CANIF_DEV_ERROR_DETECT
         Det_ReportError(CANIF_MODULE_ID, 0U, CANIF_SID_RX_INDICATION, CANIF_E_PARAM_HOH);
