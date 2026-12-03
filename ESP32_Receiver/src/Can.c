@@ -170,6 +170,10 @@ Std_ReturnType Can_SetControllerMode(uint8 Controller, Can_ControllerStateType T
                 {
                     return E_NOT_OK;
                 }
+                 if (twai_get_status_info(&status_info) != ESP_OK)
+                {
+                    return E_NOT_OK;
+                }
             }
 
             /* [SWS_Can_00261]: Start TWAI controller to participate on bus */
@@ -447,7 +451,8 @@ void Can_MainFunction_Read(void) {
 
 /* [SWS_Can_00227], [SWS_Can_00109], [SWS_Can_00020], [SWS_Can_00272], [SWS_Can_00274] */
 void Can_MainFunction_BusOff(void) {
-    if (Can_CurrentState == CAN_CS_UNINIT) {
+      if ((Can_ModuleState != CAN_STATE_READY) ||
+        (Can_CurrentState != CAN_CS_STARTED)) {
         return;
     }
 
@@ -472,7 +477,8 @@ Std_ReturnType Can_GetControllerErrorState(uint8_t ControllerId, Can_ErrorStateT
 #endif
         return E_NOT_OK;
     }
-    if (ControllerId != Can_ActiveCtrlId) {
+     if ((ControllerId >= CAN_CONTROLLER_CNT) ||
+        (ControllerId != Can_ActiveCtrlId)) {
 #if CAN_DEV_ERROR_DETECT
         Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_ERROR_STATE, CAN_E_PARAM_CONTROLLER);
 #endif
@@ -502,13 +508,15 @@ Std_ReturnType Can_GetControllerErrorState(uint8_t ControllerId, Can_ErrorStateT
 
 /* [SWS_Can_00511] .. [SWS_Can_00515] */
 Std_ReturnType Can_GetControllerRxErrorCounter(uint8_t ControllerId, uint8_t* RxErrorCounterPtr) {
-    if (Can_CurrentState == CAN_CS_UNINIT) {
+    if ((Can_ModuleState != CAN_STATE_READY) ||
+        (Can_CurrentState == CAN_CS_UNINIT)) {
 #if CAN_DEV_ERROR_DETECT
         Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_RX_ERR_COUNTER, CAN_E_UNINIT);
 #endif
         return E_NOT_OK;
     }
-    if (ControllerId != Can_ActiveCtrlId) {
+    if ((ControllerId >= CAN_CONTROLLER_CNT) ||
+        (ControllerId != Can_ActiveCtrlId)) {
 #if CAN_DEV_ERROR_DETECT
         Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_RX_ERR_COUNTER, CAN_E_PARAM_CONTROLLER);
 #endif
