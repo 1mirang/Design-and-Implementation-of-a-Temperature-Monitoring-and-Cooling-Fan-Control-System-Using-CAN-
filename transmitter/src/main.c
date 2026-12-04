@@ -1,217 +1,165 @@
+/*
+ * main.c -- TRUYEN DU LIEU S32K144 -> ESP32 qua CAN
+ *
+ *  Bo du lieu gui di (TxPduId 0 -> CanId 0x123, HTH = MB 8, DLC = 8):
+ *
+ *    byte 0..1  Nhiet do * 100, int16 big-endian
+ *               2534  =  25.34 do C
+ *              -1250  = -12.50 do C
+ *               0x8000 = chua doc duoc cam bien
+ *    byte 2     Che do hoat dong   0 = AUTO, 1 = MANUAL
+ *    byte 3     Trang thai quat    0 = OFF,  1 = ON
+ *    byte 4     Co trang thai      bit0 = nhiet do hop le
+ *    byte 5     So thu tu khung    0..255, lap lai (phan biet gui lai)
+ *    byte 6     Du tru             = 0x00
+ *    byte 7     XOR cua byte 0..6  (kiem tra du lieu)
 
+ */
 #include <stddef.h>
 #include "sdk_project_config.h"
 #include "pin_mux.h"
 #include "Can.h"
 #include "Can_GeneralTypes.h"
 #include "CanIf.h"
+#include "SchM_Can.h"
+#include "bme280.h"
+#include "fan.h"
 
-/* =========================================================
- * TEST MONITOR
- * Xem cac bien nay trong S32 Design Studio Debugger
- * ========================================================= */
 
-volatile uint8 TestStep = 0u;
-volatile uint8 TestResult[20] = {0u};
+#define APP_TICK_MS             (10u)
+#define APP_TEMP_PERIOD_MS      (100u)   /* doc BME280 moi 100 ms          */
+#define APP_TX_PERIOD_MS        (200u)   /* gui CAN moi 200 ms             */
+#define APP_TX_PDU_ID           (0u)     /* TxPdu 0 -> CanId 0x123 -> ESP32 RxPduId 0 */
+#define APP_FRAME_LEN           (8u)     /* bat buoc: ESP32 yeu cau 8 byte  */
+#define APP_TEMP_INVALID        ((int16_t)0x8000)
 
-volatile Std_ReturnType TestRet = E_NOT_OK;
-Can_ControllerStateType TestMode;
-Std_VersionInfoType TestVersion;
+/* --- Trang thai (xem trong S32DS Debugger) ------------------------------ */
+static int32_t App_Temp01 = 0;       /* nhiet do * 0.01 do C            */
+volatile uint8   App_TempValid = 0u;
+volatile uint8   App_Seq       = 0u;     /* so thu tu khung                */
+volatile uint8   App_Mode      = 0u;     /* 0 = AUTO, 1 = MANUAL           */
+volatile uint8   App_FanOn     = 0u;     /* 0 = OFF,  1 = ON               */
+volatile uint8   App_TxOk      = 0u;     /* so khung gui thanh cong        */
+volatile uint8   App_TxFail    = 0u;     /* so khung loi / ban              */
 
-Can_ConfigType TestConfig;
-Can_HwType TestHth[2];
+/* ======================================================================== *
+ *  Goi 8 byte trang thai len CAN (TxPduId 0 -> CanId 0x123)
+ * ======================================================================== */
+static void App_SendStatus(void)
+{
+    uint8 data[APP_FRAME_LEN];
+    uint16 tempRaw;
+    uint8  chk;
+    uint8  i;
+    PduInfoType pdu;
+    Std_ReturnType rv;
 
-/* =========================================================
- * MAIN - CAN DRIVER TEST
- * ========================================================= */
+    /* --- byte 0..3: du lieu nghiep vu ---------------------------------- */
+    tempRaw = (App_TempValid != 0u) ? (uint16)(int16_t)App_Temp01
+                                    : (uint16)APP_TEMP_INVALID;
+
+    data[0] = (uint8)((tempRaw >> 8) & 0xFFu);   /* nhiet do cao           */
+    data[1] = (uint8)(tempRaw & 0xFFu);          /* nhiet do thap          */
+    data[2] = App_Mode;                          /* AUTO / MANUAL          */
+    data[3] = App_FanOn;                         /* OFF / ON               */
+
+    /* --- byte 4..7: bo sung de du 8 byte + kiem tra -------------------- */
+    data[4] = (App_TempValid != 0u) ? 0x01u : 0x00u;   /* co trang thai    */
+    data[5] = App_Seq;                                  /* so thu tu khung */
+    data[6] = 0x00u;                                    /* du tru           */
+
+    chk = 0u;
+    for (i = 0u; i < (APP_FRAME_LEN - 1u); i++)
+    {
+        chk ^= data[i];
+    }
+    data[APP_FRAME_LEN - 1u] = chk;              /* byte 7 = XOR           */
+
+    pdu.SduDataPtr  = data;
+    pdu.SduLength   = (PduLengthType)APP_FRAME_LEN;
+    pdu.MetaDataPtr = NULL;
+
+    rv = CanIf_Transmit(APP_TX_PDU_ID, &pdu);
+
+    if (rv == E_OK)
+    {
+        App_TxOk++;
+        App_Seq++;
+    }
+    else
+    {
+        /* MB dang ban (Can_Write tra CAN_BUSY) -> thu lai o chu ky ke tiep  */
+        App_TxFail++;
+    }
+}
+
 
 int main(void)
 {
-    /* -----------------------------------------------------
-     * 0. Khoi tao Clock va Pin
-     * ----------------------------------------------------- */
+    uint32 tick = 0u;
 
-    TestStep = 1u;
 
     if (CLOCK_DRV_Init(&clockMan1_InitConfig0) != STATUS_SUCCESS)
     {
-        TestStep = 100u;
-        while (1) {}
+        while (1) { }
     }
+    (void)PINS_DRV_Init(NUM_OF_CONFIGURED_PINS0, g_pin_mux_InitConfigArr0);
 
-    if (PINS_DRV_Init(NUM_OF_CONFIGURED_PINS0,
-                      g_pin_mux_InitConfigArr0) != STATUS_SUCCESS)
+    Can_Init(&Can_ConfigSet);                       /* 0x00 -> CAN_READY    */
+    CanIf_Init(&CanIf_ConfigSet);                   /* 0x01 -> CanIf INIT   */
+    (void)Can_SetControllerMode(0u, CAN_CS_STARTED);/* 0x03 -> bus chay      */
+
+
+
+    (void)BME280_Init();        /* loi I2C van chay tiep, App_TempValid = 0 */
+    FAN_Init();
+
+    /* ---------------------------------------------------------------
+     * 4. Super-loop
+     * ------------------------------------------------------------- */
+    for (;;)
     {
-        TestStep = 101u;
-        while (1) {}
+        OSIF_TimeDelay(APP_TICK_MS);
+        tick++;
+
+        /* --- 10 ms: xu ly SW2 + dieu khien quat theo nhiet do --------- */
+        FAN_Task(App_Temp01);
+        App_Mode  = FAN_GetMode();
+        App_FanOn = FAN_GetState();
+
+        /* --- 100 ms: doc nhiet do BME280 ------------------------------ */
+        if ((tick % (APP_TEMP_PERIOD_MS / APP_TICK_MS)) == 0u)
+        {
+        	if (BME280_ReadTemperature(&App_Temp01) == E_OK)
+        	{
+        	    App_TempValid = 1u;
+        	}
+        	else
+        	{
+        	    App_TempValid = 0u;
+        	}
+            /* loi I2C -> giu nguyen gia tri cu, khong reset ve 0         */
+        }
+
+        /* --- 200 ms: gui du lieu sang ESP32 ---------------------------- */
+        if ((tick % (APP_TX_PERIOD_MS / APP_TICK_MS)) == 0u)
+        {
+            App_SendStatus();
+        }
+
+        /* --- 4 ham polling cua Can driver (khong dung interrupt) ------- */
+        Can_MainFunction_Write();                 /* 1 ms  -> TxConfirm    */
+        Can_MainFunction_Read();                  /* 1 ms  -> RxIndicate   */
+        if ((tick % 5u) == 0u)
+        {
+            Can_MainFunction_BusOff();            /* 5 ms                  */
+        }
+        if ((tick % 10u) == 0u)
+        {
+            Can_MainFunction_Mode();              /* 10 ms                 */
+        }
     }
 
-    /* -----------------------------------------------------
-     * 1. TEST Can_Init - cac truong hop loi
-     * ----------------------------------------------------- */
-
-    /* INIT_01: Config = NULL */
-    TestStep = 2u;
-    Can_Init(NULL);
-
-    /* INIT_02: HwUnit khong hop le */
-    TestStep = 3u;
-    TestConfig = Can_ConfigSet;
-    TestConfig.HwUnit = 1u;
-    Can_Init(&TestConfig);
-
-    /* INIT_03: MaxMsgBuff = 0 */
-    TestStep = 4u;
-    TestConfig = Can_ConfigSet;
-    TestConfig.MaxMsgBuff = 0u;
-    Can_Init(&TestConfig);
-
-    /* INIT_04: MaxMsgBuff vuot gioi han */
-    TestStep = 5u;
-    TestConfig = Can_ConfigSet;
-    TestConfig.MaxMsgBuff = 17u;
-    Can_Init(&TestConfig);
-
-    /* INIT_05: Hth = NULL */
-    TestStep = 6u;
-    TestConfig = Can_ConfigSet;
-    TestConfig.Hth = NULL;
-    Can_Init(&TestConfig);
-
-    /* INIT_06: Hoh vuot MaxMsgBuff */
-    TestStep = 7u;
-    TestConfig = Can_ConfigSet;
-
-    TestHth[0] = Can_ConfigSet.Hth[0];
-    TestHth[1] = Can_ConfigSet.Hth[1];
-
-    TestHth[0].Hoh = 16u;
-    TestConfig.Hth = TestHth;
-
-    Can_Init(&TestConfig);
-
-    /* -----------------------------------------------------
-     * 2. TEST Can_Init - cau hinh hop le
-     * ----------------------------------------------------- */
-
-    TestStep = 8u;
-    Can_Init(&Can_ConfigSet);
-
-    /* INIT_07: Goi Init lan thu hai */
-    TestStep = 9u;
-    Can_Init(&Can_ConfigSet);
-
-    /* -----------------------------------------------------
-     * 3. Khoi tao CanIf de test Controller Mode
-     * ----------------------------------------------------- */
-
-    TestStep = 10u;
-    CanIf_Init(&CanIf_ConfigSet);
-
-    /* -----------------------------------------------------
-     * 4. TEST Can_GetControllerMode
-     * ----------------------------------------------------- */
-
-    /* GETMODE_01: Doc mode khi STOPPED */
-    TestStep = 11u;
-    TestRet = Can_GetControllerMode(0u, &TestMode);
-    TestResult[0] = (TestRet == E_OK &&
-                     TestMode == CAN_CS_STOPPED) ? 1u : 2u;
-
-    /* GETMODE_02: Controller khong hop le */
-    TestStep = 12u;
-    TestRet = Can_GetControllerMode(1u, &TestMode);
-
-    /* GETMODE_03: Pointer NULL */
-    TestStep = 13u;
-    TestRet = Can_GetControllerMode(0u, NULL);
-
-    /* -----------------------------------------------------
-     * 5. TEST Can_GetVersionInfo
-     * ----------------------------------------------------- */
-
-    /* VERSION_01: Pointer hop le */
-    TestStep = 14u;
-    Can_GetVersionInfo(&TestVersion);
-
-    TestResult[1] =
-        (TestVersion.moduleID == 80u &&
-         TestVersion.sw_major_version == 1u &&
-         TestVersion.sw_minor_version == 0u &&
-         TestVersion.sw_patch_version == 0u) ? 1u : 2u;
-
-    /* VERSION_02: Pointer NULL */
-    TestStep = 15u;
-    Can_GetVersionInfo(NULL);
-
-    /* -----------------------------------------------------
-     * 6. TEST Can_SetControllerMode
-     * ----------------------------------------------------- */
-
-    /* MODE_01: STOPPED -> STARTED */
-    TestStep = 16u;
-    TestRet = Can_SetControllerMode(0u, CAN_CS_STARTED);
-    TestResult[2] = (TestRet == E_OK) ? 1u : 2u;
-
-    /* GETMODE_04: Doc mode STARTED */
-    TestStep = 17u;
-    TestRet = Can_GetControllerMode(0u, &TestMode);
-    TestResult[3] =
-        (TestRet == E_OK && TestMode == CAN_CS_STARTED) ? 1u : 2u;
-
-    /* MODE_02: STARTED -> STARTED (khong hop le) */
-    TestStep = 18u;
-    TestRet = Can_SetControllerMode(0u, CAN_CS_STARTED);
-
-    /* DEINIT_01: DeInit khi STARTED */
-    TestStep = 19u;
-    Can_DeInit();
-
-    /* MODE_03: STARTED -> STOPPED */
-    TestStep = 20u;
-    TestRet = Can_SetControllerMode(0u, CAN_CS_STOPPED);
-    TestResult[4] = (TestRet == E_OK) ? 1u : 2u;
-
-    /* MODE_04: STOPPED -> SLEEP */
-    TestStep = 21u;
-    TestRet = Can_SetControllerMode(0u, CAN_CS_SLEEP);
-    TestResult[5] = (TestRet == E_OK) ? 1u : 2u;
-
-    /* MODE_05: SLEEP -> STOPPED */
-    TestStep = 22u;
-    TestRet = Can_SetControllerMode(0u, CAN_CS_STOPPED);
-    TestResult[6] = (TestRet == E_OK) ? 1u : 2u;
-
-    /* MODE_06: Controller khong hop le */
-    TestStep = 23u;
-    TestRet = Can_SetControllerMode(1u, CAN_CS_STARTED);
-
-    /* MODE_07: Transition khong hop le */
-    TestStep = 24u;
-    TestRet = Can_SetControllerMode(0u,
-                                    (Can_ControllerStateType)99u);
-
-    /* -----------------------------------------------------
-     * 7. TEST Can_DeInit
-     * ----------------------------------------------------- */
-
-    /* DEINIT_02: DeInit khi STOPPED */
-    TestStep = 25u;
-    Can_DeInit();
-
-    /* DEINIT_03: DeInit lan hai khi UNINIT */
-    TestStep = 26u;
-    Can_DeInit();
-
-    /* -----------------------------------------------------
-     * TEST HOAN TAT
-     * ----------------------------------------------------- */
-
-    TestStep = 99u;
-
-    while (1)
-    {
-    }
 }
 
 
